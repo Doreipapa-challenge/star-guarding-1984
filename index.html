@@ -45,30 +45,46 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 12px;
+      font-size: 11px;
       font-weight: bold;
-      letter-spacing: 0.05em;
-      padding: 6px 10px;
+      letter-spacing: 0.04em;
+      padding: 6px 8px;
       background: #10162b;
       border: 1px solid #2b3c6b;
       border-radius: 6px;
       flex-shrink: 0;
+      gap: 4px;
     }
     .hud-group {
       display: flex;
-      gap: 10px;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: nowrap;
+    }
+    .hud-actions {
+      display: flex;
+      gap: 5px;
       align-items: center;
     }
-    .sound-btn {
+    .hud-btn {
       background: #1c294d;
       color: #7df9ff;
       border: 1px solid #4c6ec7;
       border-radius: 4px;
-      padding: 3px 8px;
+      padding: 4px 7px;
       font-family: inherit;
       font-size: 11px;
       font-weight: bold;
       cursor: pointer;
+    }
+    .hud-btn.paused {
+      background: #78350f;
+      color: #fde68a;
+      border-color: #f59e0b;
+    }
+    .hud-btn:disabled {
+      opacity: 0.4;
+      cursor: default;
     }
     .stage-wrap {
       position: relative;
@@ -91,6 +107,7 @@
       height: auto;
       aspect-ratio: 3 / 4;
       background: #05070e;
+      image-rendering: pixelated;
     }
     .overlay {
       position: absolute;
@@ -182,11 +199,14 @@
   <div class="app-shell">
     <div class="hud">
       <div class="hud-group">
-        <span>SCORE: <strong id="scoreText">0</strong></span>
-        <span>HI: <strong id="hiScoreText">0</strong></span>
-        <span>LIVES: <strong id="livesText">3</strong></span>
+        <span>SCR:<strong id="scoreText">0</strong></span>
+        <span>HI:<strong id="hiScoreText">0</strong></span>
+        <span>LIFE:<strong id="livesText">3</strong></span>
       </div>
-      <button id="soundToggle" class="sound-btn" type="button">SND: ON</button>
+      <div class="hud-actions">
+        <button id="pauseBtn" class="hud-btn" type="button" disabled>PAUSE</button>
+        <button id="soundToggle" class="hud-btn" type="button">SND:ON</button>
+      </div>
     </div>
 
     <div class="stage-wrap">
@@ -195,7 +215,7 @@
       <div id="overlay" class="overlay">
         <h1 id="overlayTitle" class="game-title">STAR GUARDIAN 1984</h1>
         <p id="overlayDesc" class="sub-note">
-          迫りくる宇宙艦隊を迎撃せよ！<br />
+          迫りくる宇宙モンスター群を迎撃せよ！<br />
           左右キー／ボタンで移動、Space／FIREで射撃
         </p>
         <div id="soundStatus" class="status-line">♪ AUDIO READY ON TAP / KEY ♪</div>
@@ -219,6 +239,7 @@
       const scoreEl = document.getElementById("scoreText");
       const hiScoreEl = document.getElementById("hiScoreText");
       const livesEl = document.getElementById("livesText");
+      const pauseBtn = document.getElementById("pauseBtn");
       const soundBtn = document.getElementById("soundToggle");
       const soundStatusEl = document.getElementById("soundStatus");
       const overlayEl = document.getElementById("overlay");
@@ -229,6 +250,80 @@
       const leftBtn = document.getElementById("leftBtn");
       const rightBtn = document.getElementById("rightBtn");
       const fireBtn = document.getElementById("fireBtn");
+
+      // --- 2-Frame Monster Pixel Sprites (11x8 grids) ---
+      // Each step alternates frame 0 <-> frame 1 so claws & tentacles visibly writhe
+      const MONSTER_SPRITES = {
+        // Kind 3 (Top row: Stalker Eyeball Drone)
+        3: [
+          [
+            "00011111000",
+            "01111111110",
+            "11101110111",
+            "11111111111",
+            "01110101110",
+            "00100100100",
+            "01010001010",
+            "10001010001"
+          ],
+          [
+            "00011111000",
+            "01111111110",
+            "11101110111",
+            "11111111111",
+            "01110101110",
+            "01001010010",
+            "10010001001",
+            "00100000100"
+          ]
+        ],
+        // Kind 2 (Middle rows: Clawed Mech Walker)
+        2: [
+          [
+            "10010001001",
+            "10111111101",
+            "11101110111",
+            "11111111111",
+            "01111111110",
+            "00101110100",
+            "01000000010",
+            "10000000001"
+          ],
+          [
+            "00100000100",
+            "00111111100",
+            "01101110110",
+            "11111111111",
+            "10111111101",
+            "10100000101",
+            "00110001100",
+            "01000000010"
+          ]
+        ],
+        // Kind 1 (Bottom rows: Tentacle Creep)
+        1: [
+          [
+            "00111111100",
+            "01111111110",
+            "11011111011",
+            "11111111111",
+            "01101110110",
+            "11001010011",
+            "10100000101",
+            "01000000010"
+          ],
+          [
+            "00111111100",
+            "01111111110",
+            "11011111011",
+            "11111111111",
+            "01101110110",
+            "01101010110",
+            "00110001100",
+            "11000000011"
+          ]
+        ]
+      };
 
       // --- Web Audio Engine (Heavy bass march + retro SFX) ---
       let audioCtx = null;
@@ -272,7 +367,7 @@
         if (!ctxAudio || ctxAudio.state !== "running") return;
 
         const now = ctxAudio.currentTime;
-        const baseNotes = [73.42, 65.41, 58.27, 51.91]; // D2, C2, Bb1, Ab1
+        const baseNotes = [73.42, 65.41, 58.27, 51.91];
         const freq = baseNotes[marchStepIndex % baseNotes.length];
         marchStepIndex = (marchStepIndex + 1) % baseNotes.length;
 
@@ -288,19 +383,16 @@
         gain.gain.linearRampToValueAtTime(0.55, now + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
 
-        // 1. Sub sine drop
         const sub = ctxAudio.createOscillator();
         sub.type = "sine";
         sub.frequency.setValueAtTime(freq * 1.15, now);
         sub.frequency.exponentialRampToValueAtTime(freq * 0.72, now + 0.15);
 
-        // 2. Square core
         const sq = ctxAudio.createOscillator();
         sq.type = "square";
         sq.frequency.setValueAtTime(freq, now);
         sq.frequency.exponentialRampToValueAtTime(freq * 0.85, now + 0.15);
 
-        // 3. Detuned sawtooth growl
         const saw1 = ctxAudio.createOscillator();
         saw1.type = "sawtooth";
         saw1.frequency.setValueAtTime(freq * 0.99, now);
@@ -381,10 +473,12 @@
       let hiScore = Number(localStorage.getItem(STORAGE_KEY) || 0);
       hiScoreEl.textContent = String(hiScore);
 
-      let gameState = "title"; // "title" | "playing" | "gameover"
+      let gameState = "title"; // "title" | "playing" | "paused" | "gameover"
       let score = 0;
       let lives = 3;
       let wave = 1;
+      let animFrame = 0;
+      let screenShake = 0;
 
       const input = {
         left: false,
@@ -427,7 +521,6 @@
           const sx = startX + s * (shieldW + gap);
           for (let r = 0; r < rows; r++) {
             for (let c = 0; c < cols; c++) {
-              // Arch cutout at bottom middle
               if (r >= 2 && c >= 2 && c <= 4) continue;
               list.push({
                 x: sx + c * blockW,
@@ -482,7 +575,46 @@
         livesEl.textContent = String(Math.max(0, lives));
       }
 
-      function resetToTitle(titleText = "STAR GUARDIAN 1984", descText = "迫りくる宇宙艦隊を迎撃せよ！<br />左右キー／ボタンで移動、Space／FIREで射撃", btnText = "Start game") {
+      function updatePauseUi() {
+        if (gameState === "playing") {
+          pauseBtn.disabled = false;
+          pauseBtn.textContent = "PAUSE";
+          pauseBtn.classList.remove("paused");
+        } else if (gameState === "paused") {
+          pauseBtn.disabled = false;
+          pauseBtn.textContent = "RESUME";
+          pauseBtn.classList.add("paused");
+        } else {
+          pauseBtn.disabled = true;
+          pauseBtn.textContent = "PAUSE";
+          pauseBtn.classList.remove("paused");
+        }
+      }
+
+      function togglePause() {
+        if (gameState === "playing") {
+          gameState = "paused";
+          input.left = false;
+          input.right = false;
+          input.fire = false;
+          overlayTitleEl.textContent = "PAUSED";
+          overlayDescEl.innerHTML = "ゲームを一時停止しています。<br />RESUME または Pキーで再開します。";
+          startBtn.textContent = "Resume game";
+          overlayEl.classList.remove("hidden");
+          updatePauseUi();
+        } else if (gameState === "paused") {
+          ensureAudio();
+          gameState = "playing";
+          overlayEl.classList.add("hidden");
+          updatePauseUi();
+        }
+      }
+
+      function resetToTitle(
+        titleText = "STAR GUARDIAN 1984",
+        descText = "迫りくる宇宙モンスター群を迎撃せよ！<br />左右キー／ボタンで移動、Space／FIREで射撃",
+        btnText = "Start game"
+      ) {
         gameState = "title";
         input.left = false;
         input.right = false;
@@ -498,6 +630,8 @@
         enemyStepTimer = 0;
         enemyFireTimer = 1.0;
         marchStepIndex = 0;
+        animFrame = 0;
+        screenShake = 0;
 
         enemies = createEnemies(1);
         shields = createShields();
@@ -506,9 +640,14 @@
         overlayDescEl.innerHTML = descText;
         startBtn.textContent = btnText;
         overlayEl.classList.remove("hidden");
+        updatePauseUi();
       }
 
       function startGame() {
+        if (gameState === "paused") {
+          togglePause();
+          return;
+        }
         ensureAudio();
         score = 0;
         lives = 3;
@@ -529,12 +668,15 @@
         enemyStepTimer = 0;
         enemyFireTimer = 0.9;
         marchStepIndex = 0;
+        animFrame = 0;
+        screenShake = 0;
 
         enemies = createEnemies(wave);
         shields = createShields();
 
         gameState = "playing";
         overlayEl.classList.add("hidden");
+        updatePauseUi();
       }
 
       function rectsOverlap(a, b) {
@@ -560,6 +702,10 @@
       }
 
       function update(dt) {
+        if (screenShake > 0) {
+          screenShake = Math.max(0, screenShake - dt * 24);
+        }
+
         if (gameState !== "playing") return;
 
         // Player movement
@@ -576,324 +722,4 @@
         }
         if (input.fire && player.cooldown <= 0 && playerBullets.length < 3) {
           playerBullets.push({
-            x: player.x + player.w / 2 - 2,
-            y: player.y - 8,
-            w: 4,
-            h: 10,
-            speed: 360
-          });
-          player.cooldown = 0.24;
-          playLaser();
-        }
-
-        // Move player bullets
-        for (let i = playerBullets.length - 1; i >= 0; i--) {
-          const b = playerBullets[i];
-          b.y -= b.speed * dt;
-          if (b.y + b.h < 0) {
-            playerBullets.splice(i, 1);
-            continue;
-          }
-
-          // Shield hit
-          let hit = false;
-          for (const s of shields) {
-            if (s.alive && rectsOverlap(b, s)) {
-              s.alive = false;
-              hit = true;
-              break;
-            }
-          }
-          if (hit) {
-            playerBullets.splice(i, 1);
-            continue;
-          }
-
-          // Enemy hit
-          for (const e of enemies) {
-            if (e.alive && rectsOverlap(b, e)) {
-              e.alive = false;
-              hit = true;
-              score += e.pts;
-              syncHud();
-              playHit(false);
-              break;
-            }
-          }
-          if (hit) {
-            playerBullets.splice(i, 1);
-          }
-        }
-
-        // Check wave clear
-        const aliveEnemies = enemies.filter((e) => e.alive);
-        if (aliveEnemies.length === 0) {
-          wave += 1;
-          score += 100;
-          syncHud();
-          enemyBullets = [];
-          playerBullets = [];
-          enemies = createEnemies(wave);
-          shields = createShields();
-          enemyDir = 1;
-          enemyStepTimer = 0;
-          return;
-        }
-
-        // Enemy march step interval speeds up as count drops
-        const ratio = aliveEnemies.length / Math.max(1, enemies.length);
-        const stepInterval = Math.max(0.11, 0.14 + ratio * 0.58 - Math.min((wave - 1) * 0.03, 0.15));
-
-        enemyStepTimer += dt;
-        if (enemyStepTimer >= stepInterval) {
-          enemyStepTimer = 0;
-          let hitEdge = false;
-          const stepX = 8;
-
-          for (const e of aliveEnemies) {
-            const nextX = e.x + enemyDir * stepX;
-            if (nextX <= 8 || nextX + e.w >= canvas.width - 8) {
-              hitEdge = true;
-              break;
-            }
-          }
-
-          if (hitEdge) {
-            enemyDir *= -1;
-            for (const e of aliveEnemies) {
-              e.y += 12;
-            }
-          } else {
-            for (const e of aliveEnemies) {
-              e.x += enemyDir * stepX;
-            }
-          }
-
-          playMarchBass(getDescentRatio());
-
-          // Check invasion line
-          for (const e of aliveEnemies) {
-            if (e.y + e.h >= player.y) {
-              lives = 0;
-              syncHud();
-              playHit(true);
-              gameState = "gameover";
-              resetToTitle(
-                "GAME OVER",
-                `艦隊が防衛ラインを突破しました！<br />SCORE: <strong>${score}</strong>`,
-                "Play again"
-              );
-              return;
-            }
-          }
-        }
-
-        // Enemy firing
-        enemyFireTimer -= dt;
-        if (enemyFireTimer <= 0) {
-          enemyFireTimer = Math.max(0.55, 1.35 - (wave - 1) * 0.1);
-          const shooter = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
-          if (shooter) {
-            enemyBullets.push({
-              x: shooter.x + shooter.w / 2 - 2,
-              y: shooter.y + shooter.h + 2,
-              w: 4,
-              h: 9,
-              speed: 165 + Math.min((wave - 1) * 15, 75)
-            });
-          }
-        }
-
-        // Move enemy bullets
-        for (let i = enemyBullets.length - 1; i >= 0; i--) {
-          const eb = enemyBullets[i];
-          eb.y += eb.speed * dt;
-          if (eb.y > canvas.height) {
-            enemyBullets.splice(i, 1);
-            continue;
-          }
-
-          // Shield hit
-          let blocked = false;
-          for (const s of shields) {
-            if (s.alive && rectsOverlap(eb, s)) {
-              s.alive = false;
-              blocked = true;
-              break;
-            }
-          }
-          if (blocked) {
-            enemyBullets.splice(i, 1);
-            continue;
-          }
-
-          // Player hit
-          if (rectsOverlap(eb, player)) {
-            enemyBullets.splice(i, 1);
-            lives -= 1;
-            syncHud();
-            playHit(true);
-            if (lives <= 0) {
-              gameState = "gameover";
-              resetToTitle(
-                "GAME OVER",
-                `母艦が撃破されました！<br />SCORE: <strong>${score}</strong>`,
-                "Play again"
-              );
-              return;
-            }
-          }
-        }
-      }
-
-      function draw() {
-        ctx.fillStyle = "#05070e";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        // Subtle scanlines
-        ctx.fillStyle = "rgba(255, 255, 255, 0.025)";
-        for (let y = 0; y < canvas.height; y += 4) {
-          ctx.fillRect(0, y, canvas.width, 1);
-        }
-
-        // Ground line
-        ctx.fillStyle = "#3b82f6";
-        ctx.fillRect(0, canvas.height - 22, canvas.width, 2);
-
-        // Shields
-        ctx.fillStyle = "#34d399";
-        for (const s of shields) {
-          if (s.alive) {
-            ctx.fillRect(s.x, s.y, s.w, s.h);
-          }
-        }
-
-        // Enemies
-        for (const e of enemies) {
-          if (!e.alive) continue;
-          ctx.fillStyle = e.kind === 3 ? "#f472b6" : e.kind === 2 ? "#fbbf24" : "#60a5fa";
-          ctx.fillRect(e.x + 3, e.y, e.w - 6, 4);
-          ctx.fillRect(e.x, e.y + 4, e.w, 6);
-          ctx.fillRect(e.x + 2, e.y + 10, 4, 5);
-          ctx.fillRect(e.x + e.w - 6, e.y + 10, 4, 5);
-        }
-
-        // Player ship
-        ctx.fillStyle = "#7df9ff";
-        ctx.fillRect(player.x + player.w / 2 - 2, player.y, 4, 6);
-        ctx.fillRect(player.x + 4, player.y + 6, player.w - 8, 5);
-        ctx.fillRect(player.x, player.y + 11, player.w, 5);
-
-        // Player bullets
-        ctx.fillStyle = "#fef08a";
-        for (const b of playerBullets) {
-          ctx.fillRect(b.x, b.y, b.w, b.h);
-        }
-
-        // Enemy bullets
-        ctx.fillStyle = "#fb7185";
-        for (const eb of enemyBullets) {
-          ctx.fillRect(eb.x, eb.y, eb.w, eb.h);
-        }
-      }
-
-      let lastTime = performance.now();
-      function loop(now) {
-        const dt = Math.min(0.05, (now - lastTime) / 1000);
-        lastTime = now;
-        update(dt);
-        draw();
-        requestAnimationFrame(loop);
-      }
-
-      // --- Controls ---
-      startBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        startGame();
-      });
-
-      soundBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        soundEnabled = !soundEnabled;
-        soundBtn.textContent = soundEnabled ? "SND: ON" : "SND: OFF";
-        if (soundEnabled) {
-          ensureAudio();
-          playMarchBass(0);
-        } else if (soundStatusEl) {
-          soundStatusEl.textContent = "♪ SOUND MUTED ♪";
-        }
-      });
-
-      function bindHoldButton(btn, keyName) {
-        const press = (e) => {
-          e.preventDefault();
-          ensureAudio();
-          input[keyName] = true;
-          btn.classList.add("active");
-        };
-        const release = (e) => {
-          e.preventDefault();
-          input[keyName] = false;
-          btn.classList.remove("active");
-        };
-        btn.addEventListener("pointerdown", press);
-        btn.addEventListener("pointerup", release);
-        btn.addEventListener("pointercancel", release);
-        btn.addEventListener("pointerleave", release);
-      }
-
-      bindHoldButton(leftBtn, "left");
-      bindHoldButton(rightBtn, "right");
-      bindHoldButton(fireBtn, "fire");
-
-      window.addEventListener(
-        "keydown",
-        (e) => {
-          if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(e.key)) {
-            e.preventDefault();
-          }
-          ensureAudio();
-          if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
-            input.left = true;
-          } else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
-            input.right = true;
-          } else if (e.key === " " || e.key === "ArrowUp" || e.key === "z" || e.key === "Z") {
-            if (gameState !== "playing") {
-              startGame();
-            } else {
-              input.fire = true;
-            }
-          } else if (e.key === "Enter" && gameState !== "playing") {
-            startGame();
-          }
-        },
-        { passive: false }
-      );
-
-      window.addEventListener("keyup", (e) => {
-        if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
-          input.left = false;
-        } else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
-          input.right = false;
-        } else if (e.key === " " || e.key === "ArrowUp" || e.key === "z" || e.key === "Z") {
-          input.fire = false;
-        }
-      });
-
-      // Ensure fresh state on every load / BFCache restore
-      window.addEventListener("pageshow", () => {
-        resetToTitle();
-      });
-
-      if ("serviceWorker" in navigator) {
-        window.addEventListener("load", () => {
-          navigator.serviceWorker.register("./sw.js").catch(() => {});
-        });
-      }
-
-      resetToTitle();
-      requestAnimationFrame(loop);
-    })();
-  </script>
-</body>
-</html>
+            x: player.x +
