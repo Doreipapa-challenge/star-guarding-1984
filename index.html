@@ -252,9 +252,7 @@
       const fireBtn = document.getElementById("fireBtn");
 
       // --- 2-Frame Monster Pixel Sprites (11x8 grids) ---
-      // Each step alternates frame 0 <-> frame 1 so claws & tentacles visibly writhe
       const MONSTER_SPRITES = {
-        // Kind 3 (Top row: Stalker Eyeball Drone)
         3: [
           [
             "00011111000",
@@ -277,7 +275,6 @@
             "00100000100"
           ]
         ],
-        // Kind 2 (Middle rows: Clawed Mech Walker)
         2: [
           [
             "10010001001",
@@ -300,7 +297,6 @@
             "01000000010"
           ]
         ],
-        // Kind 1 (Bottom rows: Tentacle Creep)
         1: [
           [
             "00111111100",
@@ -473,7 +469,7 @@
       let hiScore = Number(localStorage.getItem(STORAGE_KEY) || 0);
       hiScoreEl.textContent = String(hiScore);
 
-      let gameState = "title"; // "title" | "playing" | "paused" | "gameover"
+      let gameState = "title";
       let score = 0;
       let lives = 3;
       let wave = 1;
@@ -708,7 +704,6 @@
 
         if (gameState !== "playing") return;
 
-        // Player movement
         if (input.left && !input.right) {
           player.x -= player.speed * dt;
         } else if (input.right && !input.left) {
@@ -716,10 +711,362 @@
         }
         player.x = Math.max(8, Math.min(canvas.width - player.w - 8, player.x));
 
-        // Player firing
         if (player.cooldown > 0) {
           player.cooldown -= dt;
         }
         if (input.fire && player.cooldown <= 0 && playerBullets.length < 3) {
           playerBullets.push({
-            x: player.x +
+            x: player.x + player.w / 2 - 2,
+            y: player.y - 8,
+            w: 4,
+            h: 10,
+            speed: 360
+          });
+          player.cooldown = 0.24;
+          playLaser();
+        }
+
+        for (let i = playerBullets.length - 1; i >= 0; i--) {
+          const b = playerBullets[i];
+          b.y -= b.speed * dt;
+          if (b.y + b.h < 0) {
+            playerBullets.splice(i, 1);
+            continue;
+          }
+
+          let hit = false;
+          for (const s of shields) {
+            if (s.alive && rectsOverlap(b, s)) {
+              s.alive = false;
+              hit = true;
+              break;
+            }
+          }
+          if (hit) {
+            playerBullets.splice(i, 1);
+            continue;
+          }
+
+          for (const e of enemies) {
+            if (e.alive && rectsOverlap(b, e)) {
+              e.alive = false;
+              hit = true;
+              score += e.pts;
+              syncHud();
+              playHit(false);
+              break;
+            }
+          }
+          if (hit) {
+            playerBullets.splice(i, 1);
+          }
+        }
+
+        const aliveEnemies = enemies.filter((e) => e.alive);
+        if (aliveEnemies.length === 0) {
+          wave += 1;
+          score += 100;
+          syncHud();
+          enemyBullets = [];
+          playerBullets = [];
+          enemies = createEnemies(wave);
+          shields = createShields();
+          enemyDir = 1;
+          enemyStepTimer = 0;
+          return;
+        }
+
+        const ratio = aliveEnemies.length / Math.max(1, enemies.length);
+        const stepInterval = Math.max(0.11, 0.14 + ratio * 0.58 - Math.min((wave - 1) * 0.03, 0.15));
+
+        enemyStepTimer += dt;
+        if (enemyStepTimer >= stepInterval) {
+          enemyStepTimer = 0;
+          animFrame = animFrame === 0 ? 1 : 0;
+
+          let hitEdge = false;
+          const stepX = 8;
+
+          for (const e of aliveEnemies) {
+            const nextX = e.x + enemyDir * stepX;
+            if (nextX <= 8 || nextX + e.w >= canvas.width - 8) {
+              hitEdge = true;
+              break;
+            }
+          }
+
+          if (hitEdge) {
+            enemyDir *= -1;
+            for (const e of aliveEnemies) {
+              e.y += 14;
+            }
+            screenShake = 2.5;
+          } else {
+            for (const e of aliveEnemies) {
+              e.x += enemyDir * stepX;
+            }
+          }
+
+          playMarchBass(getDescentRatio());
+
+          for (const e of aliveEnemies) {
+            if (e.y + e.h >= player.y) {
+              lives = 0;
+              syncHud();
+              playHit(true);
+              resetToTitle(
+                "GAME OVER",
+                `モンスター群が防衛ラインを突破しました！<br />SCORE: <strong>${score}</strong>`,
+                "Play again"
+              );
+              return;
+            }
+          }
+        }
+
+        enemyFireTimer -= dt;
+        if (enemyFireTimer <= 0) {
+          enemyFireTimer = Math.max(0.55, 1.35 - (wave - 1) * 0.1);
+          const shooter = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
+          if (shooter) {
+            enemyBullets.push({
+              x: shooter.x + shooter.w / 2 - 2,
+              y: shooter.y + shooter.h + 2,
+              w: 4,
+              h: 9,
+              speed: 165 + Math.min((wave - 1) * 15, 75)
+            });
+          }
+        }
+
+        for (let i = enemyBullets.length - 1; i >= 0; i--) {
+          const eb = enemyBullets[i];
+          eb.y += eb.speed * dt;
+          if (eb.y > canvas.height) {
+            enemyBullets.splice(i, 1);
+            continue;
+          }
+
+          let blocked = false;
+          for (const s of shields) {
+            if (s.alive && rectsOverlap(eb, s)) {
+              s.alive = false;
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) {
+            enemyBullets.splice(i, 1);
+            continue;
+          }
+
+          if (rectsOverlap(eb, player)) {
+            enemyBullets.splice(i, 1);
+            lives -= 1;
+            screenShake = 5;
+            syncHud();
+            playHit(true);
+            if (lives <= 0) {
+              resetToTitle(
+                "GAME OVER",
+                `母艦が撃破されました！<br />SCORE: <strong>${score}</strong>`,
+                "Play again"
+              );
+              return;
+            }
+          }
+        }
+      }
+
+      function drawMonsterSprite(enemy, frameIdx, descentRatio) {
+        const frames = MONSTER_SPRITES[enemy.kind] || MONSTER_SPRITES[1];
+        const grid = frames[frameIdx % frames.length];
+        const rows = grid.length;
+        const cols = grid[0].length;
+        const pxW = enemy.w / cols;
+        const pxH = enemy.h / rows;
+
+        if (descentRatio > 0.72 && frameIdx === 1) {
+          ctx.fillStyle = "#ff4d6d";
+        } else {
+          ctx.fillStyle = enemy.kind === 3 ? "#f472b6" : enemy.kind === 2 ? "#fbbf24" : "#60a5fa";
+        }
+
+        for (let r = 0; r < rows; r++) {
+          const rowStr = grid[r];
+          for (let c = 0; c < cols; c++) {
+            if (rowStr[c] === "1") {
+              ctx.fillRect(
+                Math.round(enemy.x + c * pxW),
+                Math.round(enemy.y + r * pxH),
+                Math.ceil(pxW),
+                Math.ceil(pxH)
+              );
+            }
+          }
+        }
+      }
+
+      function draw() {
+        ctx.save();
+        if (screenShake > 0) {
+          const dx = (Math.random() - 0.5) * screenShake;
+          const dy = (Math.random() - 0.5) * screenShake;
+          ctx.translate(dx, dy);
+        }
+
+        ctx.fillStyle = "#05070e";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.025)";
+        for (let y = 0; y < canvas.height; y += 4) {
+          ctx.fillRect(0, y, canvas.width, 1);
+        }
+
+        ctx.fillStyle = "#3b82f6";
+        ctx.fillRect(0, canvas.height - 22, canvas.width, 2);
+
+        ctx.fillStyle = "#34d399";
+        for (const s of shields) {
+          if (s.alive) {
+            ctx.fillRect(s.x, s.y, s.w, s.h);
+          }
+        }
+
+        const descentRatio = getDescentRatio();
+        for (const e of enemies) {
+          if (!e.alive) continue;
+          drawMonsterSprite(e, animFrame, descentRatio);
+        }
+
+        ctx.fillStyle = "#7df9ff";
+        ctx.fillRect(player.x + player.w / 2 - 2, player.y, 4, 6);
+        ctx.fillRect(player.x + 4, player.y + 6, player.w - 8, 5);
+        ctx.fillRect(player.x, player.y + 11, player.w, 5);
+
+        ctx.fillStyle = "#fef08a";
+        for (const b of playerBullets) {
+          ctx.fillRect(b.x, b.y, b.w, b.h);
+        }
+
+        ctx.fillStyle = "#fb7185";
+        for (const eb of enemyBullets) {
+          const zig = Math.floor(eb.y / 6) % 2 === 0 ? -1 : 1;
+          ctx.fillRect(eb.x + zig, eb.y, eb.w, 4);
+          ctx.fillRect(eb.x - zig, eb.y + 4, eb.w, 5);
+        }
+
+        ctx.restore();
+      }
+
+      let lastTime = performance.now();
+      function loop(now) {
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        update(dt);
+        draw();
+        requestAnimationFrame(loop);
+      }
+
+      startBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        startGame();
+      });
+
+      pauseBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        togglePause();
+      });
+
+      soundBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        soundEnabled = !soundEnabled;
+        soundBtn.textContent = soundEnabled ? "SND:ON" : "SND:OFF";
+        if (soundEnabled) {
+          ensureAudio();
+          playMarchBass(0);
+        } else if (soundStatusEl) {
+          soundStatusEl.textContent = "♪ SOUND MUTED ♪";
+        }
+      });
+
+      function bindHoldButton(btn, keyName) {
+        const press = (e) => {
+          e.preventDefault();
+          ensureAudio();
+          if (gameState === "playing") {
+            input[keyName] = true;
+            btn.classList.add("active");
+          }
+        };
+        const release = (e) => {
+          e.preventDefault();
+          input[keyName] = false;
+          btn.classList.remove("active");
+        };
+        btn.addEventListener("pointerdown", press);
+        btn.addEventListener("pointerup", release);
+        btn.addEventListener("pointercancel", release);
+        btn.addEventListener("pointerleave", release);
+      }
+
+      bindHoldButton(leftBtn, "left");
+      bindHoldButton(rightBtn, "right");
+      bindHoldButton(fireBtn, "fire");
+
+      window.addEventListener(
+        "keydown",
+        (e) => {
+          if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(e.key)) {
+            e.preventDefault();
+          }
+          ensureAudio();
+          if (e.key === "p" || e.key === "P" || e.key === "Escape") {
+            if (gameState === "playing" || gameState === "paused") {
+              togglePause();
+            }
+            return;
+          }
+          if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
+            if (gameState === "playing") input.left = true;
+          } else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
+            if (gameState === "playing") input.right = true;
+          } else if (e.key === " " || e.key === "ArrowUp" || e.key === "z" || e.key === "Z") {
+            if (gameState !== "playing") {
+              startGame();
+            } else {
+              input.fire = true;
+            }
+          } else if (e.key === "Enter" && gameState !== "playing") {
+            startGame();
+          }
+        },
+        { passive: false }
+      );
+
+      window.addEventListener("keyup", (e) => {
+        if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
+          input.left = false;
+        } else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
+          input.right = false;
+        } else if (e.key === " " || e.key === "ArrowUp" || e.key === "z" || e.key === "Z") {
+          input.fire = false;
+        }
+      });
+
+      window.addEventListener("pageshow", () => {
+        resetToTitle();
+      });
+
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker.register("./sw.js").catch(() => {});
+        });
+      }
+
+      resetToTitle();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
